@@ -1,0 +1,11 @@
+/.idea
+/.venv
+/dist
+/.coverage
+/.python-version
+/var
+/htmlcov
+
+/CLAUDE.local.md
+
+__pycache__/
