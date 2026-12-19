@@ -1,10 +1,15 @@
 """Storage of registered classes and their instances."""
 
 from collections.abc import Callable
-from inspect import isasyncgen, iscoroutine
+from inspect import isasyncgen, iscoroutine, isgenerator
 
 from ._build_arguments import build_arguments
-from ._exceptions import AsynchronousFactoryError, CircularDependencyError, DuplicateDependencyError
+from ._exceptions import (
+    AsynchronousFactoryError,
+    CircularDependencyError,
+    DuplicateDependencyError,
+    GeneratorFactoryError,
+)
 
 
 class Container:
@@ -46,12 +51,14 @@ class Container:
             factory = self.__factories[cls]
             args, kwargs = build_arguments(factory, self, (*path, cls))
             instance = factory(*args, **kwargs)
-            # `provide` can not detect every asynchronous factory, e.g. an object with `async def __call__`
+            # `provide` can not detect every asynchronous or generator factory, e.g. an object with `async def __call__`
             if iscoroutine(instance):
                 instance.close()  # otherwise Python warns that the coroutine is never awaited
                 raise AsynchronousFactoryError(cls)
             if isasyncgen(instance):
                 raise AsynchronousFactoryError(cls)
+            if isgenerator(instance):
+                raise GeneratorFactoryError(cls)
             self.__instances[cls] = instance
         return self.__instances[cls]
 

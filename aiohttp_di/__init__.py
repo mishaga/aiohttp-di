@@ -6,6 +6,7 @@ from ._exceptions import (
     DependencyError,
     DuplicateDependencyError,
     FrozenApplicationError,
+    GeneratorFactoryError,
     MissingDependencyError,
     UnresolvedAnnotationError,
 )
@@ -19,6 +20,7 @@ __all__ = (
     "DependencyError",
     "DuplicateDependencyError",
     "FrozenApplicationError",
+    "GeneratorFactoryError",
     "InjectableView",
     "MissingDependencyError",
     "UnresolvedAnnotationError",

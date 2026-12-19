@@ -57,6 +57,17 @@ class AsynchronousFactoryError(DependencyError, TypeError):
         super().__init__(f"Asynchronous factories are not supported: the factory of {get_name(cls)} is asynchronous")
 
 
+class GeneratorFactoryError(DependencyError, TypeError):
+    """The factory is a generator, so it would create the generator instead of the object."""
+
+    def __init__(self, cls: object) -> None:
+        """Build the message from the class which is provided."""
+        super().__init__(
+            f"Generator factories are not supported: the factory of {get_name(cls)} is a generator. "
+            "Use cleanup context of the application for objects which have to be closed",
+        )
+
+
 class FrozenApplicationError(DependencyError, RuntimeError):
     """The application is frozen before anything is provided to it, so its dependencies can not be created."""
 

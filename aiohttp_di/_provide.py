@@ -1,7 +1,7 @@
 """Registration of dependencies."""
 
 from collections.abc import Callable
-from inspect import isasyncgenfunction, iscoroutine, iscoroutinefunction
+from inspect import isasyncgenfunction, iscoroutine, iscoroutinefunction, isgeneratorfunction
 from typing import overload
 
 from aiohttp import web
@@ -9,10 +9,9 @@ from aiohttp import web
 from ._constants import CONTAINER_KEY
 from ._container import Container
 from ._create_dependencies import create_dependencies
-from ._exceptions import AsynchronousFactoryError, FrozenApplicationError
+from ._exceptions import AsynchronousFactoryError, FrozenApplicationError, GeneratorFactoryError
 from ._get_name import get_name
-from ._restore_dependencies import restore_dependencies
-from ._save_dependencies import save_dependencies
+from ._manage_dependencies import manage_dependencies
 
 
 @overload
@@ -59,6 +58,7 @@ def provide(
         TypeError: Both `instance` and `factory` are passed, or none of them is passed, or the instance is a coroutine.
         AsynchronousFactoryError: The factory is a coroutine function or an asynchronous generator function. It is
             a subclass of `TypeError`.
+        GeneratorFactoryError: The factory is a generator function. It is a subclass of `TypeError`.
         DuplicateDependencyError: The class is already provided to the application.
         FrozenApplicationError: Nothing is provided to the application before it is started or added as
             a sub-application. It is a subclass of `RuntimeError`.
@@ -68,17 +68,18 @@ def provide(
         raise TypeError(msg)
     if iscoroutinefunction(factory) or isasyncgenfunction(factory):
         raise AsynchronousFactoryError(cls)
+    if isgeneratorfunction(factory):
+        raise GeneratorFactoryError(cls)
     if iscoroutine(instance):
         instance.close()  # otherwise Python warns that the coroutine is never awaited
         msg = f"The instance of {get_name(cls)} is a coroutine, it has to be awaited before it is provided"
         raise TypeError(msg)
 
     if CONTAINER_KEY not in app:
-        if app.on_startup.frozen:  # the container would never be filled, as its startup handler can not be added
+        if app.on_startup.frozen or app.cleanup_ctx.frozen:  # the container would never be filled otherwise
             raise FrozenApplicationError(cls)
-        app.on_startup.insert(0, save_dependencies)  # before cleanup context, which may provide more classes
+        app.cleanup_ctx.insert(0, manage_dependencies)  # before other cleanup contexts, which may provide more classes
         app.on_startup.append(create_dependencies)
-        app.on_cleanup.append(restore_dependencies)
         app[CONTAINER_KEY] = Container()
 
     if factory is None:

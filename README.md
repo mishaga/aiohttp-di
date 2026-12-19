@@ -84,7 +84,8 @@ Hello, User 1!
 - Factories are called on the application startup, inside the running event loop. So it is safe to create objects which
   need the loop, e.g. `aiohttp.ClientSession`.
 - Objects created by factories, and classes provided while the application runs, e.g. in its cleanup context, are
-  forgotten on cleanup. So the same application can be started again, e.g. in tests, and factories are called again.
+  forgotten on cleanup, even if the application fails to start. So the same application can be started again, e.g. in
+  tests, and factories are called again.
 - Classes can be provided in any order, but before the application starts.
 - A parameter with a default value is optional: if its class is not provided, the default value is used. It works for
   views and for services.
@@ -143,6 +144,7 @@ uv run pytest examples/testing
   annotations too.
 
 Use a function or `functools.partial` if the class needs something that can not be injected, like a string or a number.
+Keyword arguments bound by `functools.partial` are passed as is, even if their classes are provided.
 
 ```python
 from dataclasses import dataclass
@@ -197,7 +199,8 @@ if __name__ == "__main__":
     main()
 ```
 
-Asynchronous factories are not supported, see [Resources](#resources) for objects which are created with `await`.
+Asynchronous and generator factories are not supported, see [Resources](#resources) for objects which are created
+with `await` or have to be closed.
 
 
 ### Interfaces
@@ -482,8 +485,10 @@ All exceptions are inherited from `DependencyError`.
 | `MissingDependencyError`    | The class is not provided, or the parameter is not annotated          | On startup for services, on `validate_views()` or on the request for views                      |
 | `UnresolvedAnnotationError` | The class in the annotation is imported only under `if TYPE_CHECKING` | The same as `MissingDependencyError`                                                            |
 | `AsynchronousFactoryError`  | The factory is a coroutine or an asynchronous generator function      | On the call of `provide()`, or on startup if the factory is an object with `async def __call__` |
+| `GeneratorFactoryError`     | The factory is a generator function                                   | On the call of `provide()`, or on startup if the factory is an object whose `__call__` yields   |
 | `FrozenApplicationError`    | The first class is provided after `add_subapp()` or after startup     | On the call of `provide()`                                                                      |
 
-`AsynchronousFactoryError` is also a subclass of `TypeError`, `FrozenApplicationError` is a subclass of `RuntimeError`.
+`AsynchronousFactoryError` and `GeneratorFactoryError` are also subclasses of `TypeError`, `FrozenApplicationError` is
+a subclass of `RuntimeError`.
 Besides, `provide()` raises `TypeError` if it gets both `instance` and `factory`, or none of them, or if the instance is
 a coroutine which is not awaited.
