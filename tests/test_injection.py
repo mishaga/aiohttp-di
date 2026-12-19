@@ -16,6 +16,7 @@ from aiohttp_di import (
     CircularDependencyError,
     DuplicateDependencyError,
     FrozenApplicationError,
+    GeneratorFactoryError,
     MissingDependencyError,
     UnresolvedAnnotationError,
     provide,
@@ -24,6 +25,7 @@ from aiohttp_di import (
 from .factories import (
     AsyncIteratingUsersRepositoryFactory,
     AsyncUsersRepositoryFactory,
+    IteratingUsersRepositoryFactory,
     create_storage,
     create_storage_from_chicken,
     create_storage_from_repositories,
@@ -33,6 +35,7 @@ from .factories import (
     create_users_repository_providing_service,
     create_users_repository_providing_storage,
     iterate_users_repository,
+    iterate_users_repository_synchronously,
     telegram_client_context,
 )
 from .postponed_factories import (
@@ -171,6 +174,21 @@ async def test_factory_is_called_once(aiohttp_client: AiohttpClient) -> None:
     factory.assert_called_once_with()
 
 
+async def test_arguments_bound_by_partial_are_not_replaced(aiohttp_client: AiohttpClient) -> None:
+    """Keyword arguments bound by `functools.partial` are passed as is, even if their classes are provided."""
+    repository = UsersRepository()
+    app = web.Application()
+    app.add_routes([web.view("/storage", StorageView)])
+    provide(app, Storage, factory=partial(RemoteStorage, url="https://partial"))  # type: ignore[type-abstract]
+    provide(app, UsersRepository, instance=repository)
+    provide(app, str, instance="https://provided")
+    client = await aiohttp_client(app)
+
+    response = await client.get("/storage")
+
+    assert await response.json() == {"url": "https://partial", "repository_id": id(repository)}
+
+
 @pytest.mark.parametrize(
     ("factory", "name"),
     [
@@ -216,6 +234,25 @@ async def test_asynchronous_callable_factory(factory: Callable[..., Any]) -> Non
     provide(app, UsersRepository, factory=factory)
 
     with pytest.raises(AsynchronousFactoryError, match=r"Asynchronous factories .+ of UsersRepository"):
+        await web.AppRunner(app).setup()
+
+
+@pytest.mark.parametrize(
+    "factory", [iterate_users_repository_synchronously, partial(iterate_users_repository_synchronously)]
+)
+def test_generator_factory(factory: Callable[..., Any]) -> None:
+    """Generator factories are rejected instead of injecting generators."""
+    with pytest.raises(GeneratorFactoryError, match=r"Generator factories .+ of UsersRepository"):
+        provide(web.Application(), UsersRepository, factory=factory)
+
+
+async def test_generator_callable_factory() -> None:
+    """The generator is detected when the factory is called, the application does not start."""
+    factory: Callable[..., Any] = IteratingUsersRepositoryFactory()  # type checkers detect it, unlike the runtime
+    app = web.Application()
+    provide(app, UsersRepository, factory=factory)
+
+    with pytest.raises(GeneratorFactoryError, match=r"Generator factories .+ of UsersRepository"):
         await web.AppRunner(app).setup()
 
 
@@ -382,3 +419,22 @@ async def test_restart() -> None:
             assert (await response.json())["same_client"] is True  # the service has the client of the current run
 
     assert factory.call_count == starts
+
+
+async def test_restart_after_failed_startup() -> None:
+    """Classes provided while the application starts are forgotten on cleanup even if it does not start."""
+    factory = Mock(side_effect=[RuntimeError("database is not ready"), UsersRepository()], __signature__=Signature())
+    app = web.Application()
+    app.add_routes([web.view("/users", UserView)])
+    app.cleanup_ctx.append(telegram_client_context)
+    provide(app, NotificationService, factory=NotificationService)
+    provide(app, UsersRepository, factory=factory)
+    runner = web.AppRunner(app)  # `web.run_app()` cleans up the runner the same way
+    with pytest.raises(RuntimeError, match="database is not ready"):
+        await runner.setup()
+    await runner.cleanup()
+
+    async with TestClient(TestServer(app)) as client:
+        response = await client.get("/users")
+
+        assert (await response.json())["same_client"] is True

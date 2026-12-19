@@ -1,6 +1,6 @@
 """Factories of dependencies."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import TYPE_CHECKING, Final
 
 from aiohttp import web
@@ -67,6 +67,19 @@ class AsyncIteratingUsersRepositoryFactory:
 
     async def __call__(self) -> AsyncIterator[UsersRepository]:
         """Create the repository in the asynchronous generator."""
+        yield UsersRepository()
+
+
+def iterate_users_repository_synchronously() -> Iterator[UsersRepository]:
+    """Create the repository in the generator, like dependencies with teardown elsewhere, it is not supported."""
+    yield UsersRepository()
+
+
+class IteratingUsersRepositoryFactory:
+    """Callable object which returns the generator, it can not be detected before it is called."""
+
+    def __call__(self) -> Iterator[UsersRepository]:
+        """Create the repository in the generator."""
         yield UsersRepository()
 
 
