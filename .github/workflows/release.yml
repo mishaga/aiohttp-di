@@ -1,0 +1,74 @@
+name: Release
+
+# The version is taken from pyproject.toml. When main has a version which has no release yet,
+# the package is published to PyPI, and a tag and a GitHub release with this version are created.
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    name: CI
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    name: Release
+    needs: ci
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/aiohttp-di/
+    permissions:
+      contents: write  # tag and release
+      id-token: write  # trusted publishing to PyPI
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.13"
+
+      - name: Find the version
+        id: version
+        run: |
+          version="$(uv version --short)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "$version" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Release $version already exists, nothing to publish"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        if: steps.version.outputs.exists == 'false'
+        run: uv build
+
+      - name: Check that the wheel can be imported
+        if: steps.version.outputs.exists == 'false'
+        run: uv run --isolated --no-project --with dist/*.whl python -c "import aiohttp_di"
+
+      - name: Publish to PyPI
+        if: steps.version.outputs.exists == 'false'
+        # files which are already on PyPI are skipped, so the job can be rerun if a later step fails
+        run: uv publish --trusted-publishing always --check-url https://pypi.org/simple/
+
+      - name: Create tag and release
+        if: steps.version.outputs.exists == 'false'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: gh release create "$VERSION" dist/* --target "$GITHUB_SHA" --title "$VERSION" --generate-notes
