@@ -29,7 +29,10 @@ class Container:
 
     def __contains__(self, cls: object) -> bool:
         """Check whether the class is registered."""
-        return cls in self.__instances or cls in self.__factories
+        try:
+            return cls in self.__instances or cls in self.__factories
+        except TypeError:  # the annotation is not hashable, e.g. `Annotated[int, {}]`, so it can not be registered
+            return False
 
     def register_instance(self, cls: type, instance: object) -> None:
         """Make the existing object available for injection."""
@@ -69,11 +72,16 @@ class Container:
                 self.get(cls)
 
     def save(self) -> None:
-        """Remember registered classes and existing instances, so `restore()` can return to them."""
+        """Remember registered classes and existing instances, so `restore()` can return to them.
+
+        If the previous call is not followed by `restore()`, the container returns to what it remembers first.
+        Otherwise everything that the unfinished run has left would be remembered as provided in advance.
+        """
+        self.restore()
         self.__saved = self.__factories.copy(), self.__instances.copy()
 
     def restore(self) -> None:
         """Forget classes registered and instances created after the last call of `save()`."""
         if self.__saved is not None:
-            factories, instances = self.__saved
-            self.__factories, self.__instances = factories.copy(), instances.copy()
+            self.__factories, self.__instances = self.__saved
+            self.__saved = None

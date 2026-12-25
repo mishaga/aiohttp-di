@@ -11,7 +11,7 @@ from aiohttp_di import MissingDependencyError, UnresolvedAnnotationError, provid
 
 from .postponed_views import PostponedView
 from .services import NotificationService, TelegramClient, UsersRepository
-from .views import ChildUserView, OptionalView, PlainView, UserView, VariadicView
+from .views import ChildUserView, OptionalView, PlainView, UnhashableView, UserView, VariadicView
 
 
 async def test_missing_dependency_of_view() -> None:
@@ -71,6 +71,16 @@ async def test_view_with_default_values(aiohttp_client: AiohttpClient) -> None:
     assert await response.json() == {"telegram_client": False, "default_users_repository": False, "retries": 5}
 
 
+async def test_view_with_unhashable_annotations() -> None:
+    """Nothing can be provided for the annotation which is not hashable, so it is the ordinary missing dependency."""
+    app = web.Application()
+    provide(app, UsersRepository, factory=UsersRepository)
+    request = make_mocked_request("GET", "/unhashable", app=app)
+
+    with pytest.raises(MissingDependencyError, match=r"`timeout` into UnhashableView: .+ is not registered"):
+        UnhashableView(request)  # type: ignore[call-arg]
+
+
 async def test_view_without_init(aiohttp_client: AiohttpClient) -> None:
     """The view without its own `__init__` has no dependencies."""
     app = web.Application()
@@ -126,16 +136,22 @@ async def test_view_with_request_imported_for_type_checking(aiohttp_client: Aioh
 @pytest.mark.skipif(sys.version_info < (3, 14), reason="annotations are evaluated lazily since Python 3.14")
 async def test_view_with_deferred_annotations(aiohttp_client: AiohttpClient) -> None:
     """Annotations which are not strings are evaluated only for parameters which are injected too."""
-    from .deferred_views import DeferredChickenView, DeferredView  # noqa: PLC0415  it can not be imported earlier
+    from .deferred_views import (  # noqa: PLC0415  it can not be imported earlier
+        DeferredChickenView,
+        DeferredQuotedView,
+        DeferredView,
+    )
 
     repository = UsersRepository()
     app = web.Application()
-    app.add_routes([web.view("/deferred", DeferredView)])
+    app.add_routes([web.view("/deferred", DeferredView), web.view("/quoted", DeferredQuotedView)])
     provide(app, UsersRepository, instance=repository)
     client = await aiohttp_client(app)
 
     response = await client.get("/deferred")
+    quoted_response = await client.get("/quoted")
 
     assert await response.json() == {"repository_id": id(repository)}
+    assert await quoted_response.json() == {"repository_id": id(repository)}  # string annotations are evaluated too
     with pytest.raises(UnresolvedAnnotationError, match="`chickens` into DeferredChickenView: `Chicken` is not"):
         DeferredChickenView(make_mocked_request("GET", "/", app=app))  # type: ignore[call-arg]

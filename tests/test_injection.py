@@ -43,7 +43,7 @@ from .postponed_factories import (
     create_storage_from_chicken_generic,
     create_storage_postponed,
 )
-from .postponed_services import PostponedBox
+from .postponed_services import PostponedBox, PostponedCoop, PostponedIntBox, PostponedRepositories
 from .services import (
     Box,
     Chicken,
@@ -314,12 +314,13 @@ async def test_return_type_imported_for_type_checking(aiohttp_client: AiohttpCli
     assert await response.json() == {"url": "https://postponed", "repository_id": id(repository)}
 
 
-async def test_generic_class(aiohttp_client: AiohttpClient) -> None:
+@pytest.mark.parametrize("factory", [Box[int], partial(Box[int])])
+async def test_generic_class(aiohttp_client: AiohttpClient, factory: Callable[..., Box[int]]) -> None:
     """Parameters of the generic class are injected, the class is provided together with its type argument."""
     repository = UsersRepository()
     app = web.Application()
     app.add_routes([web.view("/box", BoxView)])
-    provide(app, Box[int], factory=Box[int])
+    provide(app, Box[int], factory=factory)
     provide(app, UsersRepository, instance=repository)
     client = await aiohttp_client(app)
 
@@ -337,6 +338,36 @@ async def test_generic_class_with_postponed_annotations() -> None:
 
     async with TestClient(TestServer(app)):
         pass
+
+
+async def test_generic_class_with_inherited_init() -> None:
+    """Type parameters of the class which defines `__init__` are available to its string annotations."""
+    repository = UsersRepository()
+    app = web.Application()
+    provide(app, PostponedIntBox, factory=PostponedIntBox)
+    provide(app, UsersRepository, instance=repository)
+
+    async with TestClient(TestServer(app)):
+        pass
+
+
+async def test_named_tuple_with_postponed_annotations() -> None:
+    """String annotations of fields of the named tuple are evaluated in the module of its class."""
+    app = web.Application()
+    provide(app, PostponedRepositories, factory=PostponedRepositories)
+    provide(app, UsersRepository, factory=UsersRepository)
+
+    async with TestClient(TestServer(app)):
+        pass
+
+
+async def test_unresolved_annotation_of_named_tuple() -> None:
+    """The field of the named tuple whose class is imported only for type checkers can not be injected."""
+    app = web.Application()
+    provide(app, PostponedCoop, factory=PostponedCoop)
+
+    with pytest.raises(UnresolvedAnnotationError, match="`chicken` into PostponedCoop: `Chicken` is not defined"):
+        await web.AppRunner(app).setup()
 
 
 def test_duplicate_generic_class() -> None:
@@ -438,3 +469,46 @@ async def test_restart_after_failed_startup() -> None:
         response = await client.get("/users")
 
         assert (await response.json())["same_client"] is True
+
+
+async def test_restart_after_failed_startup_without_cleanup() -> None:
+    """Leftovers of the failed run are forgotten on the next start if the application is not cleaned up."""
+    factory = Mock(side_effect=UsersRepository, __signature__=Signature())
+    storage = RemoteStorage("https://restart", UsersRepository())
+    failing_factory = Mock(side_effect=[RuntimeError("database is not ready"), storage], __signature__=Signature())
+    app = web.Application()
+    app.add_routes([web.view("/users", UserView)])
+    app.cleanup_ctx.append(telegram_client_context)
+    provide(app, UsersRepository, factory=factory)  # it is created before the startup fails
+    provide(app, Storage, factory=failing_factory)  # type: ignore[type-abstract]
+    provide(app, NotificationService, factory=NotificationService)
+    starts = 2
+    with pytest.raises(RuntimeError, match="database is not ready"):
+        await web.AppRunner(app).setup()  # no cleanup, like in `aiohttp_client` when the application fails to start
+
+    async with TestClient(TestServer(app)) as client:
+        response = await client.get("/users")
+
+        assert (await response.json())["same_client"] is True
+    assert factory.call_count == starts
+
+
+async def test_restart_of_sub_application_after_failed_startup() -> None:
+    """The sub-application starts again, though aiohttp does not exit its cleanup contexts when the startup fails."""
+    factory = Mock(side_effect=[RuntimeError("database is not ready"), UsersRepository()], __signature__=Signature())
+    root, child = web.Application(), web.Application()
+    child.add_routes([web.view("/users", UserView)])
+    child.cleanup_ctx.append(telegram_client_context)
+    provide(child, NotificationService, factory=NotificationService)
+    provide(child, UsersRepository, factory=UsersRepository)
+    root.add_subapp("/child", child)
+    provide(root, UsersRepository, factory=factory)  # it is called when the sub-application is already started
+    runner = web.AppRunner(root)
+    with pytest.raises(RuntimeError, match="database is not ready"):
+        await runner.setup()
+    await runner.cleanup()
+
+    async with TestClient(TestServer(root)) as client:
+        response = await client.get("/child/users")
+
+        assert (await response.json())["same_client"] is True  # the service has the client of the current run

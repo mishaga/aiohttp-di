@@ -4,6 +4,8 @@ import sys
 from collections.abc import Callable, Mapping
 from inspect import Signature, signature
 
+from ._evaluate_references import evaluate_references
+from ._get_namespace import get_namespace
 from ._unresolved_name import UnresolvedName
 
 if sys.version_info >= (3, 14):
@@ -23,12 +25,16 @@ def get_signature(target: Callable[..., object], /, names: Mapping[str, object])
     local_names: dict[str, object] = dict(names)
     while True:
         try:
-            return signature(target, eval_str=True, locals=local_names)
+            result = signature(target, eval_str=True, locals=local_names)
         except NameError as error:
             if error.name is None or error.name in local_names:
                 # annotations of modules without `from __future__ import annotations` are not strings since Python 3.14,
                 # they are evaluated lazily, and the placeholder does not get there
                 if sys.version_info >= (3, 14):
-                    return signature(target, annotation_format=Format.FORWARDREF)
+                    result = signature(target, annotation_format=Format.FORWARDREF)
+                    break
                 raise
             local_names[error.name] = UnresolvedName(error.name, (), {})
+        else:
+            break
+    return evaluate_references(result, get_namespace(target), names)

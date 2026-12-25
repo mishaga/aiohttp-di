@@ -15,12 +15,14 @@ inherited from `InjectableView`. Dependencies of views and of services are found
 
 ## Installation
 
-With `uv`:
+### With uv
+
 ```bash
 uv add aiohttp-di
 ```
 
-With `pip`:
+### With pip
+
 ```bash
 pip install aiohttp-di
 ```
@@ -117,8 +119,9 @@ Hello, User 1!
 - Factories are called on the application startup, inside the running event loop. So it is safe to create objects which
   need the loop, e.g. `aiohttp.ClientSession`.
 - Objects created by factories, and classes provided while the application runs, e.g. in its cleanup context, are
-  forgotten on cleanup, even if the application fails to start. So the same application can be started again, e.g. in
-  tests, and factories are called again.
+  forgotten on cleanup, even if the application fails to start. If the failed application is not cleaned up, they are
+  forgotten when it starts again. So the same application can be started again, e.g. in tests, and factories are called
+  again.
 - Classes can be provided in any order, but before the application starts.
 - A parameter with a default value is optional: if its class is not provided, the default value is used. It works for
   views and for services.
@@ -511,7 +514,7 @@ Besides, `provide()` raises `TypeError` if it gets both `instance` and `factory`
 a coroutine which is not awaited.
 
 
-### Together with `aiohttp-docs`
+## Together with `aiohttp-docs`
 
 First install `aiohttp-docs[di]` and you'll be able to use typed views and automatic documentation creation.
 
