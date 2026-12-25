@@ -1,6 +1,6 @@
 """Views to test."""
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 from aiohttp import web
 
@@ -139,6 +139,22 @@ class BoxView(InjectableView):
     async def get(self) -> web.Response:
         """Return the identifier of the dependency of the injected class."""
         return web.json_response({"repository_id": id(self.__box.users_repository)})
+
+
+class UnhashableView(InjectableView):
+    """View whose annotations can not be hashed, so nothing can be provided for them."""
+
+    def __init__(
+        self,
+        request: web.Request,
+        retries: Annotated[int, {}] = 5,
+        *,
+        timeout: Annotated[float, {}],
+    ) -> None:
+        """Save dependencies."""
+        super().__init__(request)
+        self.retries = retries
+        self.timeout = timeout
 
 
 class ChickenView(InjectableView):
