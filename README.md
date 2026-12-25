@@ -1,13 +1,13 @@
 # aiohttp-di
 
-Dependency injection for [aiohttp](https://docs.aiohttp.org/) web servers.
+Dependency injection for [aiohttp](https://docs.aiohttp.org/) web server.
 
-Register your services, repositories and clients with `provide()` and receive them in `__init__` of class-based views
+Register your services, repositories, clients, etc with `provide()` and receive them in `__init__` of class-based views
 inherited from `InjectableView`. Dependencies of views and of services are found the same way: by annotations of their
-`__init__`.
+`__init__` method.
 
-- views are ordinary `web.View` with one more base class, routes are registered in the usual way;
-- there are no dependencies except for aiohttp;
+- views are ordinary `aiohttp.web.View` with one more base class, routes are registered in the usual way;
+- there are no dependencies except for `aiohttp` itself;
 - everything is typed.
 
 **Python >= 3.13** is required.
@@ -15,6 +15,12 @@ inherited from `InjectableView`. Dependencies of views and of services are found
 
 ## Installation
 
+With `uv`:
+```bash
+uv add aiohttp-di
+```
+
+With `pip`:
 ```bash
 pip install aiohttp-di
 ```
@@ -24,43 +30,70 @@ pip install aiohttp-di
 
 ```python
 from aiohttp import web
-
 from aiohttp_di import InjectableView, provide, validate_views
 
 
 class UsersRepository:
+    """UsersRepository; does not depend on anything."""
+
     async def get_name(self, user_id: int) -> str:
         return f"User {user_id}"
 
 
 class GreetingService:
-    def __init__(self, users_repository: UsersRepository) -> None:
-        self.__users_repository = users_repository
+    """GreetingService; depends on UsersRepository."""
+
+    def __init__(
+        self,
+        users_repository: UsersRepository,
+    ) -> None:
+        self.users_repository = users_repository
 
     async def greet(self, user_id: int) -> str:
-        name = await self.__users_repository.get_name(user_id)
+        name = await self.users_repository.get_name(user_id)
         return f"Hello, {name}!"
 
 
 class GreetingView(InjectableView):
-    def __init__(self, request: web.Request, greeting_service: GreetingService) -> None:
+    """GreetingView inherited from InjectableView; depends on GreetingService."""
+
+    def __init__(
+        self,
+        request: web.Request,
+        greeting_service: GreetingService,
+    ) -> None:
         super().__init__(request)
-        self.__greeting_service = greeting_service
+        self.greeting_service = greeting_service
 
     async def get(self) -> web.Response:
         user_id = int(self.request.match_info["user_id"])
-        return web.Response(text=await self.__greeting_service.greet(user_id))
+        text = await self.greeting_service.greet(user_id)
+        return web.Response(text=text)
 
 
 def main() -> None:
+    # create aiohttp application as usual;
     app = web.Application()
+    # register routes as usual aiohttp routes;
     app.add_routes([web.view(r"/users/{user_id:\d+}/greeting", GreetingView)])
 
+    # provide dependencies;
+    # if a dependency does not depend on any other dependencies, you can create an instance, otherwise - create via factory;
+    # in this case GreetingService depends on UsersRepository, and thus we use `factory`;
+    # UsersRepository can be created on its own, and we use `instance`;
+    provide(app, UsersRepository, instance=UsersRepository())
     provide(app, GreetingService, factory=GreetingService)
-    provide(app, UsersRepository, factory=UsersRepository)
+
+    # (optional but recommended) validate views (the app will not start if views/dependencies are not valid);
+    # if skip this step, invalid views/dependencies will give you an error not on startup, but on a request;
     validate_views(app)
 
-    web.run_app(app)
+    # run the application;
+    web.run_app(
+        app,
+        host="127.0.0.1",
+        port=8080,
+    )
 
 
 if __name__ == "__main__":
@@ -68,7 +101,7 @@ if __name__ == "__main__":
 ```
 
 ```bash
-$ curl http://localhost:8080/users/1/greeting
+$ curl http://127.0.0.1:8080/users/1/greeting
 Hello, User 1!
 ```
 
@@ -131,6 +164,7 @@ uv run -m examples.factories
 uv run -m examples.interfaces
 uv run -m examples.resources
 uv run -m examples.sub_apps
+
 uv run pytest examples/testing
 ```
 
@@ -151,8 +185,7 @@ from dataclasses import dataclass
 from functools import partial
 
 from aiohttp import web
-
-from aiohttp_di import InjectableView, provide
+from aiohttp_di import InjectableView, provide, validate_views
 
 
 @dataclass(frozen=True)
@@ -175,13 +208,22 @@ def create_email_client(settings: Settings) -> EmailClient:
 
 
 class InfoView(InjectableView):
-    def __init__(self, request: web.Request, email_client: EmailClient, requests_limiter: RequestsLimiter) -> None:
+    def __init__(
+        self,
+        request: web.Request,
+        email_client: EmailClient,
+        requests_limiter: RequestsLimiter,
+    ) -> None:
         super().__init__(request)
-        self.__email_client = email_client
-        self.__requests_limiter = requests_limiter
+        self.email_client = email_client
+        self.requests_limiter = requests_limiter
 
     async def get(self) -> web.Response:
-        return web.json_response({"sender": self.__email_client.sender, "limit": self.__requests_limiter.limit})
+        response = {
+            "sender": self.email_client.sender,
+            "limit": self.requests_limiter.limit,
+        }
+        return web.json_response(response)
 
 
 def main() -> None:
@@ -191,8 +233,13 @@ def main() -> None:
     provide(app, Settings, instance=Settings(sender="noreply@example.com"))
     provide(app, EmailClient, factory=create_email_client)
     provide(app, RequestsLimiter, factory=partial(RequestsLimiter, limit=100))
+    validate_views(app)
 
-    web.run_app(app)
+    web.run_app(
+        app,
+        host="127.0.0.1",
+        port=8080,
+    )
 
 
 if __name__ == "__main__":
@@ -212,8 +259,7 @@ an abstract class and know nothing about its implementation.
 from abc import ABC, abstractmethod
 
 from aiohttp import web
-
-from aiohttp_di import InjectableView, provide
+from aiohttp_di import InjectableView, provide, validate_views
 
 
 class Storage(ABC):
@@ -227,12 +273,16 @@ class MemoryStorage(Storage):
 
 
 class StorageView(InjectableView):
-    def __init__(self, request: web.Request, storage: Storage) -> None:
+    def __init__(
+        self,
+        request: web.Request,
+        storage: Storage,
+    ) -> None:
         super().__init__(request)
-        self.__storage = storage
+        self.storage = storage
 
     async def get(self) -> web.Response:
-        return web.Response(text=await self.__storage.read(self.request.match_info["key"]))
+        return web.Response(text=await self.storage.read(self.request.match_info["key"]))
 
 
 def main() -> None:
@@ -240,8 +290,13 @@ def main() -> None:
     app.add_routes([web.view("/storage/{key}", StorageView)])
 
     provide(app, Storage, factory=MemoryStorage)  # type: ignore[type-abstract]
+    validate_views(app)
 
-    web.run_app(app)
+    web.run_app(
+        app,
+        host="127.0.0.1",
+        port=8080,
+    )
 
 
 if __name__ == "__main__":
@@ -263,26 +318,29 @@ on these objects.
 from collections.abc import AsyncIterator
 
 from aiohttp import ClientSession, web
-
-from aiohttp_di import InjectableView, provide
+from aiohttp_di import InjectableView, provide, validate_views
 
 
 class GithubClient:
     def __init__(self, session: ClientSession) -> None:
-        self.__session = session
+        self.session = session
 
     async def get_status(self) -> int:
-        async with self.__session.get("https://api.github.com") as response:
+        async with self.session.get("https://api.github.com") as response:
             return response.status
 
 
 class GithubView(InjectableView):
-    def __init__(self, request: web.Request, github_client: GithubClient) -> None:
+    def __init__(
+        self,
+        request: web.Request,
+        github_client: GithubClient,
+    ) -> None:
         super().__init__(request)
-        self.__github_client = github_client
+        self.github_client = github_client
 
     async def get(self) -> web.Response:
-        return web.json_response({"status": await self.__github_client.get_status()})
+        return web.json_response({"status": await self.github_client.get_status()})
 
 
 async def client_session(app: web.Application) -> AsyncIterator[None]:
@@ -297,8 +355,13 @@ def main() -> None:
     app.cleanup_ctx.append(client_session)
 
     provide(app, GithubClient, factory=GithubClient)
+    validate_views(app)
 
-    web.run_app(app)
+    web.run_app(
+        app,
+        host="127.0.0.1",
+        port=8080,
+    )
 
 
 if __name__ == "__main__":
@@ -321,7 +384,6 @@ be provided once, to the root application.
 
 ```python
 from aiohttp import web
-
 from aiohttp_di import InjectableView, provide, validate_views
 
 
@@ -343,11 +405,11 @@ class ReportView(InjectableView):
         report_service: ReportService,  # from the admin application
     ) -> None:
         super().__init__(request)
-        self.__visits_counter = visits_counter
-        self.__report_service = report_service
+        self.visits_counter = visits_counter
+        self.report_service = report_service
 
     async def get(self) -> web.Response:
-        return web.Response(text=self.__report_service.build(self.__visits_counter.value))
+        return web.Response(text=self.report_service.build(self.visits_counter.value))
 
 
 def main() -> None:
@@ -360,7 +422,11 @@ def main() -> None:
     app.add_subapp("/admin", admin)
     validate_views(app)  # for the root application, so it sees all of them
 
-    web.run_app(app)
+    web.run_app(
+        app,
+        host="127.0.0.1",
+        port=8080,
+    )
 
 
 if __name__ == "__main__":
@@ -379,9 +445,8 @@ Provide a fake object instead of the real one, or create the view directly and p
 ```python
 from aiohttp import web
 from aiohttp.test_utils import make_mocked_request
+from aiohttp_di import InjectableView, provide, validate_views
 from pytest_aiohttp import AiohttpClient
-
-from aiohttp_di import InjectableView, provide
 
 
 class UsersRepository:
@@ -390,12 +455,16 @@ class UsersRepository:
 
 
 class UserView(InjectableView):
-    def __init__(self, request: web.Request, users_repository: UsersRepository) -> None:
+    def __init__(
+        self,
+        request: web.Request,
+        users_repository: UsersRepository,
+    ) -> None:
         super().__init__(request)
-        self.__users_repository = users_repository
+        self.users_repository = users_repository
 
     async def get(self) -> web.Response:
-        return web.Response(text=await self.__users_repository.get_name())
+        return web.Response(text=await self.users_repository.get_name())
 
 
 class FakeUsersRepository(UsersRepository):
@@ -407,10 +476,10 @@ async def test_user_view(aiohttp_client: AiohttpClient) -> None:
     app = web.Application()
     app.add_routes([web.view("/user", UserView)])
     provide(app, UsersRepository, instance=FakeUsersRepository())
+    validate_views(app)
+
     client = await aiohttp_client(app)
-
     response = await client.get("/user")
-
     assert await response.text() == "Alice"
 
 
@@ -418,59 +487,7 @@ async def test_user_view_without_application() -> None:
     view = UserView(make_mocked_request("GET", "/user"), FakeUsersRepository())
 
     response = await view.get()
-
     assert response.text == "Alice"
-```
-
-
-### Together with aiohttp-docs
-
-`InjectableView` can be combined with `BaseView` of [aiohttp-docs](https://github.com/mishaga/aiohttp-docs), put it
-first in the list of base classes:
-
-```python
-from aiohttp import web
-from aiohttp_docs import BaseView, Info, setup_docs
-from pydantic import BaseModel
-
-from aiohttp_di import InjectableView, provide, validate_views
-
-
-class UserQuery(BaseModel):
-    user_id: int
-
-
-class User(BaseModel):
-    id: int
-    name: str
-
-
-class UsersRepository:
-    async def get(self, user_id: int) -> User:
-        return User(id=user_id, name="Alice")
-
-
-class UserView(InjectableView, BaseView):
-    def __init__(self, request: web.Request, users_repository: UsersRepository) -> None:
-        super().__init__(request)
-        self.__users_repository = users_repository
-
-    async def get(self, query: UserQuery) -> User:
-        """Return the user."""
-        return await self.__users_repository.get(query.user_id)
-
-
-def main() -> None:
-    app = web.Application()
-    app.add_routes([web.view("/user", UserView)])
-    provide(app, UsersRepository, factory=UsersRepository)
-    setup_docs(app, info=Info(title="My API", version="0.1.0"))
-    validate_views(app)
-    web.run_app(app)
-
-
-if __name__ == "__main__":
-    main()
 ```
 
 
@@ -492,3 +509,76 @@ All exceptions are inherited from `DependencyError`.
 a subclass of `RuntimeError`.
 Besides, `provide()` raises `TypeError` if it gets both `instance` and `factory`, or none of them, or if the instance is
 a coroutine which is not awaited.
+
+
+### Together with `aiohttp-docs`
+
+First install `aiohttp-docs[di]` and you'll be able to use typed views and automatic documentation creation.
+
+`InjectableView` can be combined with `BaseView` of [aiohttp-docs](https://github.com/mishaga/aiohttp-docs).
+Put it first in the list of base classes: `class UserView(InjectableView, BaseView): ...`
+or use `aiohttp_docs.di.InjectableTypedView` as the only base class for your view: `class UserView(InjectableTypedView): ...`
+
+```python
+from aiohttp import web
+from aiohttp_docs import Info, setup_docs
+from aiohttp_docs.di import InjectableTypedView
+from aiohttp_di import provide, validate_views
+from pydantic import BaseModel
+
+
+class UserQuery(BaseModel):
+    user_id: int
+
+
+class User(BaseModel):
+    id: int
+    name: str
+
+
+class UsersRepository:
+    async def get(self, user_id: int) -> User:
+        return User(id=user_id, name="Alice")
+
+
+class UserView(InjectableTypedView):
+    def __init__(
+        self,
+        request: web.Request,
+        users_repository: UsersRepository,
+    ) -> None:
+        super().__init__(request)
+        self.users_repository = users_repository
+
+    async def get(self, query: UserQuery) -> User:
+        """Return the user."""
+        return await self.users_repository.get(query.user_id)
+
+
+def main() -> None:
+    app = web.Application()
+    app.add_routes([web.view("/user", UserView)])
+
+    provide(app, UsersRepository, factory=UsersRepository)
+    validate_views(app)
+
+    setup_docs(
+        app,
+        info=Info(title="My API", version="0.1.0"),
+        spec_url_path="/api/openapi.json",
+        swagger_url_path="/api/docs",
+    )
+
+    web.run_app(
+        app,
+        host="127.0.0.1",
+        port=8080,
+    )
+
+
+if __name__ == "__main__":
+    main()
+```
+
+You'll be able to see the docs here: http://127.0.0.1:8080/api/docs
+and API Spec here: http://127.0.0.1:8080/api/openapi.json
