@@ -34,7 +34,7 @@ def create_storage_from_repositories(repositories: Repositories) -> RemoteStorag
     return RemoteStorage("https://named-tuple", repositories.users_repository)
 
 
-def create_storage_without_annotation(users_repository) -> RemoteStorage:  # noqa: ANN001
+def create_storage_without_annotation(users_repository) -> RemoteStorage:  # type: ignore[no-untyped-def]  # noqa: ANN001
     """Create the storage, the parameter can not be injected."""
     return RemoteStorage("https://unannotated", users_repository)
 
